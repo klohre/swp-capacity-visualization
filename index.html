@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SWP Capacity Visualization</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+/* ── Reset & Base ────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #f0f2f5; color: #1a1a2e;
+  min-width: 1024px;
+}
+
+/* ── Header ──────────────────────────────────── */
+header {
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+  color: white; padding: 16px 24px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+header h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.3px; }
+header h1 span { color: #7f8fa6; font-weight: 400; }
+
+/* ── Summary Metrics ─────────────────────────── */
+#summary-bar {
+  display: flex; gap: 12px; padding: 12px 24px;
+  background: white; border-bottom: 1px solid #e0e3e8;
+}
+.metric-card {
+  padding: 8px 16px; border-radius: 8px;
+  background: #f8f9fb; border: 1px solid #e8ebf0;
+  min-width: 140px;
+}
+.metric-card .label { font-size: 11px; color: #7f8fa6; text-transform: uppercase; letter-spacing: 0.5px; }
+.metric-card .value { font-size: 20px; font-weight: 700; color: #1a1a2e; margin-top: 2px; }
+.metric-card .delta { font-size: 12px; font-weight: 600; margin-top: 1px; }
+.delta-neg { color: #e74c3c; }
+.delta-pos { color: #27ae60; }
+
+/* ── Tabs ────────────────────────────────────── */
+#tabs {
+  display: flex; gap: 0; background: white;
+  border-bottom: 2px solid #e0e3e8; padding: 0 24px;
+}
+.tab {
+  padding: 12px 20px; border: none; background: none;
+  font-size: 14px; font-weight: 500; color: #7f8fa6;
+  cursor: pointer; border-bottom: 2px solid transparent;
+  margin-bottom: -2px; transition: all 0.2s;
+}
+.tab:hover { color: #1a1a2e; }
+.tab.active { color: #2563eb; border-bottom-color: #2563eb; font-weight: 600; }
+
+/* ── Breadcrumb ──────────────────────────────── */
+#breadcrumb {
+  padding: 10px 24px; background: white;
+  border-bottom: 1px solid #e8ebf0; font-size: 13px;
+}
+.bc-link { color: #2563eb; cursor: pointer; font-weight: 500; }
+.bc-link:hover { text-decoration: underline; }
+.bc-sep { color: #b0b8c8; margin: 0 6px; }
+.bc-current { color: #1a1a2e; font-weight: 600; }
+
+/* ── Main Layout ─────────────────────────────── */
+#main-content {
+  display: flex; padding: 16px 24px; gap: 16px;
+  height: calc(100vh - 210px); min-height: 450px;
+}
+
+/* ── Treemap Area ────────────────────────────── */
+#treemap-area { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+#treemap-container {
+  flex: 1; position: relative; background: white;
+  border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  overflow: hidden;
+}
+
+/* ── Treemap Cells ───────────────────────────── */
+.treemap-cell {
+  position: absolute; overflow: hidden;
+  cursor: pointer; transition: filter 0.15s, transform 0.15s;
+  display: flex; flex-direction: column;
+  padding: 8px 10px; border: 1.5px solid rgba(255,255,255,0.4);
+  border-radius: 4px;
+}
+.treemap-cell:hover { filter: brightness(0.88); z-index: 10; }
+.treemap-cell .cell-name {
+  font-weight: 700; font-size: 13px; color: white;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.45); line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.treemap-cell .cell-ftes {
+  font-size: 11px; color: rgba(255,255,255,0.9);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.35); margin-top: 2px;
+}
+.treemap-cell .cell-metric {
+  font-size: 11px; color: rgba(255,255,255,0.85);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.35); margin-top: auto;
+  font-weight: 600;
+}
+
+/* ── Legend ───────────────────────────────────── */
+#legend {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 16px; background: white;
+  border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  font-size: 12px; color: #7f8fa6;
+}
+#legend-gradient {
+  width: 200px; height: 14px; border-radius: 3px;
+  border: 1px solid #e0e3e8;
+}
+
+/* ── Sidebar ─────────────────────────────────── */
+#sidebar {
+  width: 320px; min-width: 320px;
+  display: flex; flex-direction: column; gap: 12px;
+  overflow-y: auto;
+}
+.sidebar-card {
+  background: white; border-radius: 12px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  padding: 16px;
+}
+.sidebar-card h3 {
+  font-size: 13px; font-weight: 700; color: #1a1a2e;
+  text-transform: uppercase; letter-spacing: 0.5px;
+  margin-bottom: 12px; padding-bottom: 8px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+/* ── Competency Bars ─────────────────────────── */
+.comp-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.comp-label { font-size: 11px; color: #5a6577; width: 100px; flex-shrink: 0; }
+.comp-bar-bg {
+  flex: 1; height: 10px; background: #eef0f4;
+  border-radius: 5px; overflow: hidden;
+}
+.comp-bar-fill { height: 100%; border-radius: 5px; transition: width 0.4s ease; }
+.comp-value { font-size: 11px; font-weight: 600; color: #1a1a2e; width: 28px; text-align: right; }
+
+/* ── Slider Controls ─────────────────────────── */
+.control-group { margin-bottom: 16px; }
+.control-group .cg-label {
+  font-size: 13px; font-weight: 600; color: #1a1a2e;
+  margin-bottom: 6px;
+}
+.slider-row {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+}
+.slider-row label { font-size: 11px; color: #5a6577; width: 70px; flex-shrink: 0; }
+.slider-row input[type=range] { flex: 1; accent-color: #2563eb; }
+.slider-row .slider-val {
+  font-size: 12px; font-weight: 600; color: #1a1a2e;
+  width: 45px; text-align: right;
+}
+
+/* ── Capability Toggles ──────────────────────── */
+.cap-toggle { margin-bottom: 12px; padding: 10px; background: #f8f9fb; border-radius: 8px; }
+.cap-toggle.active { background: #eff6ff; border: 1px solid #bfdbfe; }
+.cap-toggle-header { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.cap-toggle-header input[type=checkbox] { accent-color: #2563eb; width: 16px; height: 16px; }
+.cap-toggle-header .cap-name { font-size: 13px; font-weight: 600; color: #1a1a2e; }
+.cap-toggle .cap-desc { font-size: 11px; color: #7f8fa6; margin-top: 4px; margin-left: 24px; }
+.cap-toggle .cap-focus { font-size: 11px; color: #2563eb; margin-top: 2px; margin-left: 24px; font-weight: 500; }
+
+/* ── Gap List ────────────────────────────────── */
+.gap-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 0; border-bottom: 1px solid #f0f2f5;
+}
+.gap-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.gap-name { font-size: 12px; color: #1a1a2e; flex: 1; }
+.gap-val { font-size: 12px; font-weight: 700; }
+
+/* ── Competency Filter ───────────────────────── */
+#comp-filter {
+  padding: 6px 10px; border: 1px solid #d1d5db;
+  border-radius: 6px; font-size: 13px; color: #1a1a2e;
+  background: white; width: 100%; cursor: pointer;
+}
+#comp-filter:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.15); }
+
+/* ── Tooltip ─────────────────────────────────── */
+#tooltip {
+  position: fixed; pointer-events: none; z-index: 1000;
+  background: #1a1a2e; color: white; border-radius: 8px;
+  padding: 12px 14px; font-size: 12px; line-height: 1.5;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+  max-width: 280px; display: none;
+}
+#tooltip .tt-title { font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+#tooltip .tt-row { display: flex; justify-content: space-between; gap: 16px; }
+#tooltip .tt-label { color: #a0aec0; }
+#tooltip .tt-value { font-weight: 600; }
+#tooltip .tt-divider { border-top: 1px solid #2d3748; margin: 6px 0; }
+
+/* ── Info Text ───────────────────────────────── */
+.info-text { font-size: 11px; color: #7f8fa6; line-height: 1.5; margin-top: 8px; }
+.stat-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px; }
+.stat-row .stat-label { color: #5a6577; }
+.stat-row .stat-value { font-weight: 700; color: #1a1a2e; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>SWP Capacity Visualization <span>| Strategic Workforce Planning</span></h1>
+</header>
+
+<div id="summary-bar"></div>
+
+<div id="tabs">
+  <button class="tab active" data-view="asis">As-Is</button>
+  <button class="tab" data-view="financial">Financial Scenario</button>
+  <button class="tab" data-view="capability">Capability Scenario</button>
+  <button class="tab" data-view="gap">Gap Analysis</button>
+</div>
+
+<div id="breadcrumb"></div>
+
+<div id="main-content">
+  <div id="treemap-area">
+    <div id="treemap-container"></div>
+    <div id="legend"></div>
+  </div>
+  <div id="sidebar"></div>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+/* ══════════════════════════════════════════════════
+   1. CONSTANTS
+   ══════════════════════════════════════════════════ */
+const COMPETENCIES = [
+  'Digital & Technology',
+  'Data & Analytics',
+  'Leadership & Management',
+  'Customer Engagement',
+  'Process & Operations',
+  'Strategic Planning'
+];
+
+const COMP_COLORS = {
+  'Digital & Technology': '#2563eb',
+  'Data & Analytics': '#7c3aed',
+  'Leadership & Management': '#059669',
+  'Customer Engagement': '#d97706',
+  'Process & Operations': '#dc2626',
+  'Strategic Planning': '#0891b2'
+};
+
+const COMP_SHORT = {
+  'Digital & Technology': 'DT',
+  'Data & Analytics': 'DA',
+  'Leadership & Management': 'LM',
+  'Customer Engagement': 'CE',
+  'Process & Operations': 'PO',
+  'Strategic Planning': 'SP'
+};
+
+/* ══════════════════════════════════════════════════
+   2. ORGANIZATION DATA
+   ══════════════════════════════════════════════════ */
+const orgData = {
+  name: 'Acme Corporation',
+  children: [
+    {
+      name: 'Technology',
+      children: [
+        {
+          name: 'Software Engineering',
+          children: [
+            { name: 'Frontend', ftes: 25, competencies: { 'Digital & Technology': 4.2, 'Data & Analytics': 3.0, 'Leadership & Management': 2.5, 'Customer Engagement': 3.5, 'Process & Operations': 2.1, 'Strategic Planning': 2.0 }},
+            { name: 'Backend', ftes: 35, competencies: { 'Digital & Technology': 4.5, 'Data & Analytics': 3.5, 'Leadership & Management': 2.8, 'Customer Engagement': 2.0, 'Process & Operations': 3.0, 'Strategic Planning': 2.5 }},
+            { name: 'DevOps', ftes: 20, competencies: { 'Digital & Technology': 4.0, 'Data & Analytics': 2.5, 'Leadership & Management': 2.0, 'Customer Engagement': 1.5, 'Process & Operations': 4.2, 'Strategic Planning': 2.0 }}
+          ]
+        },
+        {
+          name: 'Data & Analytics',
+          children: [
+            { name: 'Data Engineering', ftes: 20, competencies: { 'Digital & Technology': 3.8, 'Data & Analytics': 4.5, 'Leadership & Management': 2.0, 'Customer Engagement': 2.0, 'Process & Operations': 3.5, 'Strategic Planning': 2.5 }},
+            { name: 'Data Science', ftes: 20, competencies: { 'Digital & Technology': 3.5, 'Data & Analytics': 4.8, 'Leadership & Management': 2.5, 'Customer Engagement': 2.5, 'Process & Operations': 2.0, 'Strategic Planning': 3.5 }}
+          ]
+        },
+        {
+          name: 'IT Operations',
+          children: [
+            { name: 'Infrastructure', ftes: 18, competencies: { 'Digital & Technology': 3.5, 'Data & Analytics': 1.5, 'Leadership & Management': 2.5, 'Customer Engagement': 2.0, 'Process & Operations': 4.0, 'Strategic Planning': 1.5 }},
+            { name: 'IT Support', ftes: 12, competencies: { 'Digital & Technology': 3.0, 'Data & Analytics': 1.5, 'Leadership & Management': 2.0, 'Customer Engagement': 3.5, 'Process & Operations': 3.0, 'Strategic Planning': 1.5 }}
+          ]
+        }
+      ]
+    },
+    {
+      name: 'Commercial',
+      children: [
+        {
+          name: 'Sales',
+          children: [
+            { name: 'Enterprise Sales', ftes: 25, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 2.0, 'Leadership & Management': 3.5, 'Customer Engagement': 4.5, 'Process & Operations': 2.0, 'Strategic Planning': 3.5 }},
+            { name: 'Mid-Market Sales', ftes: 20, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 1.5, 'Leadership & Management': 3.0, 'Customer Engagement': 4.2, 'Process & Operations': 2.0, 'Strategic Planning': 2.5 }},
+            { name: 'Inside Sales', ftes: 15, competencies: { 'Digital & Technology': 2.5, 'Data & Analytics': 1.5, 'Leadership & Management': 2.0, 'Customer Engagement': 4.0, 'Process & Operations': 2.5, 'Strategic Planning': 2.0 }}
+          ]
+        },
+        {
+          name: 'Marketing',
+          children: [
+            { name: 'Digital Marketing', ftes: 20, competencies: { 'Digital & Technology': 3.5, 'Data & Analytics': 3.5, 'Leadership & Management': 2.5, 'Customer Engagement': 4.0, 'Process & Operations': 2.5, 'Strategic Planning': 3.0 }},
+            { name: 'Brand & Comms', ftes: 15, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 1.5, 'Leadership & Management': 2.5, 'Customer Engagement': 3.5, 'Process & Operations': 2.0, 'Strategic Planning': 3.0 }}
+          ]
+        },
+        {
+          name: 'Customer Success',
+          children: [
+            { name: 'Account Management', ftes: 15, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 2.0, 'Leadership & Management': 3.0, 'Customer Engagement': 4.5, 'Process & Operations': 2.5, 'Strategic Planning': 2.5 }},
+            { name: 'Customer Support', ftes: 10, competencies: { 'Digital & Technology': 2.5, 'Data & Analytics': 1.5, 'Leadership & Management': 2.0, 'Customer Engagement': 4.0, 'Process & Operations': 3.0, 'Strategic Planning': 1.5 }}
+          ]
+        }
+      ]
+    },
+    {
+      name: 'Operations',
+      children: [
+        {
+          name: 'Supply Chain',
+          children: [
+            { name: 'Procurement', ftes: 20, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 2.5, 'Leadership & Management': 2.5, 'Customer Engagement': 2.5, 'Process & Operations': 4.0, 'Strategic Planning': 3.0 }},
+            { name: 'Logistics', ftes: 15, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 2.0, 'Leadership & Management': 2.0, 'Customer Engagement': 2.0, 'Process & Operations': 4.5, 'Strategic Planning': 2.0 }},
+            { name: 'Warehouse', ftes: 10, competencies: { 'Digital & Technology': 1.5, 'Data & Analytics': 1.0, 'Leadership & Management': 1.5, 'Customer Engagement': 1.5, 'Process & Operations': 4.0, 'Strategic Planning': 1.0 }}
+          ]
+        },
+        {
+          name: 'Manufacturing',
+          children: [
+            { name: 'Production', ftes: 25, competencies: { 'Digital & Technology': 1.5, 'Data & Analytics': 1.5, 'Leadership & Management': 2.5, 'Customer Engagement': 1.5, 'Process & Operations': 4.5, 'Strategic Planning': 1.5 }},
+            { name: 'Quality', ftes: 10, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 3.0, 'Leadership & Management': 2.5, 'Customer Engagement': 2.0, 'Process & Operations': 4.5, 'Strategic Planning': 2.5 }}
+          ]
+        },
+        {
+          name: 'Facilities',
+          children: [
+            { name: 'Maintenance', ftes: 12, competencies: { 'Digital & Technology': 1.5, 'Data & Analytics': 1.0, 'Leadership & Management': 2.0, 'Customer Engagement': 1.5, 'Process & Operations': 4.0, 'Strategic Planning': 1.0 }},
+            { name: 'Safety', ftes: 8, competencies: { 'Digital & Technology': 1.5, 'Data & Analytics': 1.5, 'Leadership & Management': 2.5, 'Customer Engagement': 1.5, 'Process & Operations': 3.5, 'Strategic Planning': 2.0 }}
+          ]
+        }
+      ]
+    },
+    {
+      name: 'Corporate Functions',
+      children: [
+        {
+          name: 'Finance',
+          children: [
+            { name: 'Accounting', ftes: 15, competencies: { 'Digital & Technology': 2.5, 'Data & Analytics': 3.5, 'Leadership & Management': 2.5, 'Customer Engagement': 2.0, 'Process & Operations': 3.5, 'Strategic Planning': 2.5 }},
+            { name: 'FP&A', ftes: 10, competencies: { 'Digital & Technology': 2.5, 'Data & Analytics': 4.0, 'Leadership & Management': 3.0, 'Customer Engagement': 2.0, 'Process & Operations': 2.5, 'Strategic Planning': 4.0 }},
+            { name: 'Treasury', ftes: 5, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 3.0, 'Leadership & Management': 2.5, 'Customer Engagement': 2.0, 'Process & Operations': 3.0, 'Strategic Planning': 3.5 }}
+          ]
+        },
+        {
+          name: 'HR',
+          children: [
+            { name: 'Talent Acquisition', ftes: 10, competencies: { 'Digital & Technology': 2.5, 'Data & Analytics': 2.0, 'Leadership & Management': 3.0, 'Customer Engagement': 4.0, 'Process & Operations': 2.5, 'Strategic Planning': 2.5 }},
+            { name: 'L&D', ftes: 8, competencies: { 'Digital & Technology': 2.5, 'Data & Analytics': 2.5, 'Leadership & Management': 3.5, 'Customer Engagement': 3.5, 'Process & Operations': 2.5, 'Strategic Planning': 3.0 }},
+            { name: 'HR Operations', ftes: 7, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 2.0, 'Leadership & Management': 2.5, 'Customer Engagement': 3.0, 'Process & Operations': 3.5, 'Strategic Planning': 2.0 }}
+          ]
+        },
+        {
+          name: 'Legal & Compliance',
+          children: [
+            { name: 'Legal', ftes: 15, competencies: { 'Digital & Technology': 1.5, 'Data & Analytics': 1.5, 'Leadership & Management': 3.0, 'Customer Engagement': 2.5, 'Process & Operations': 2.5, 'Strategic Planning': 3.5 }},
+            { name: 'Compliance', ftes: 10, competencies: { 'Digital & Technology': 2.0, 'Data & Analytics': 2.5, 'Leadership & Management': 2.5, 'Customer Engagement': 2.0, 'Process & Operations': 3.5, 'Strategic Planning': 3.0 }}
+          ]
+        }
+      ]
+    }
+  ]
+};
+
+/* ── Tag division ownership ──────────────────── */
+function tagDivisions(node) {
+  if (!node.children) return;
+  node.children.forEach(div => {
+    assignDivision(div, div.name);
+  });
+}
+function assignDivision(node, divName) {
+  node._division = divName;
+  if (node.children) node.children.forEach(c => assignDivision(c, divName));
+}
+tagDivisions(orgData);
+
+/* ══════════════════════════════════════════════════
+   3. STRATEGIC CAPABILITIES
+   ══════════════════════════════════════════════════ */
+const strategicCapabilities = [
+  {
+    id: 'digital_transformation',
+    name: 'Digital Transformation',
+    description: 'Accelerate digital capabilities and data-driven decision making',
+    focusAreas: ['Technology', 'Commercial'],
+    active: true,
+    targets: {
+      'Technology': { 'Digital & Technology': 1.25, 'Data & Analytics': 1.30 },
+      'Commercial': { 'Digital & Technology': 1.40, 'Data & Analytics': 1.20 },
+      'Operations': { 'Digital & Technology': 1.50, 'Data & Analytics': 1.15 },
+      'Corporate Functions': { 'Digital & Technology': 1.20, 'Data & Analytics': 1.10 }
+    }
+  },
+  {
+    id: 'customer_excellence',
+    name: 'Customer Excellence',
+    description: 'Enhance customer-facing capabilities and relationships',
+    focusAreas: ['Commercial'],
+    active: true,
+    targets: {
+      'Commercial': { 'Customer Engagement': 1.30, 'Data & Analytics': 1.15, 'Strategic Planning': 1.10 },
+      'Technology': { 'Customer Engagement': 1.15 },
+      'Corporate Functions': { 'Customer Engagement': 1.10 }
+    }
+  },
+  {
+    id: 'operational_efficiency',
+    name: 'Operational Efficiency',
+    description: 'Streamline processes through automation and analytics',
+    focusAreas: ['Operations'],
+    active: false,
+    targets: {
+      'Operations': { 'Process & Operations': 1.20, 'Digital & Technology': 1.35, 'Data & Analytics': 1.25 },
+      'Corporate Functions': { 'Process & Operations': 1.15, 'Digital & Technology': 1.10 }
+    }
+  },
+  {
+    id: 'innovation_growth',
+    name: 'Innovation & Growth',
+    description: 'Build strategic leadership and innovation capabilities',
+    focusAreas: ['All divisions'],
+    active: false,
+    targets: {
+      'Technology': { 'Strategic Planning': 1.25, 'Leadership & Management': 1.20 },
+      'Commercial': { 'Strategic Planning': 1.20, 'Leadership & Management': 1.15 },
+      'Operations': { 'Strategic Planning': 1.20, 'Leadership & Management': 1.15 },
+      'Corporate Functions': { 'Strategic Planning': 1.15, 'Leadership & Management': 1.20 }
+    }
+  }
+];
+
+/* ══════════════════════════════════════════════════
+   4. STATE
+   ══════════════════════════════════════════════════ */
+const state = {
+  currentView: 'asis',
+  currentPath: [],
+  selectedCompetency: null,
+  financialParams: {
+    'Technology': { fteReduction: 10, competencyDelta: 0.3 },
+    'Commercial': { fteReduction: 15, competencyDelta: -0.2 },
+    'Operations': { fteReduction: 20, competencyDelta: -0.1 },
+    'Corporate Functions': { fteReduction: 12, competencyDelta: 0.1 }
+  }
+};
+
+/* ══════════════════════════════════════════════════
+   5. COMPUTATION FUNCTIONS
+   ══════════════════════════════════════════════════ */
+function computeFTEs(data) {
+  if (data.ftes) return data.ftes;
+  return data.children.reduce((s, c) => s + computeFTEs(c), 0);
+}
+
+function computeAvgCompetency(data, competency) {
+  if (data.competencies) {
+    if (competency) return data.competencies[competency] || 0;
+    const vals = Object.values(data.competencies);
+    return vals.reduce((a, b) => a + b, 0) / vals.length;
+  }
+  const totalFTEs = computeFTEs(data);
+  if (totalFTEs === 0) return 0;
+  return data.children.reduce((sum, child) =>
+    sum + computeAvgCompetency(child, competency) * computeFTEs(child), 0) / totalFTEs;
+}
+
+function computeCapacity(data, competency) {
+  if (data.ftes && data.competencies) {
+    if (competency) return data.ftes * (data.competencies[competency] || 0);
+    return data.ftes * computeAvgCompetency(data);
+  }
+  return data.children.reduce((s, c) => s + computeCapacity(c, competency), 0);
+}
+
+function computeFinancialProjection(data) {
+  if (data.ftes && data.competencies) {
+    const div = data._division;
+    const params = state.financialParams[div] || { fteReduction: 0, competencyDelta: 0 };
+    const projFTEs = data.ftes * (1 - params.fteReduction / 100);
+    const curAvg = computeAvgCompetency(data);
+    const projAvg = Math.max(1, Math.min(5, curAvg + params.competencyDelta));
+    const curCap = data.ftes * curAvg;
+    const projCap = projFTEs * projAvg;
+    return {
+      currentFTEs: data.ftes, projectedFTEs: projFTEs,
+      currentCapacity: curCap, projectedCapacity: projCap,
+      changePct: curCap > 0 ? (projCap - curCap) / curCap * 100 : 0
+    };
+  }
+  const r = { currentFTEs: 0, projectedFTEs: 0, currentCapacity: 0, projectedCapacity: 0 };
+  data.children.forEach(c => {
+    const cr = computeFinancialProjection(c);
+    r.currentFTEs += cr.currentFTEs;
+    r.projectedFTEs += cr.projectedFTEs;
+    r.currentCapacity += cr.currentCapacity;
+    r.projectedCapacity += cr.projectedCapacity;
+  });
+  r.changePct = r.currentCapacity > 0 ? (r.projectedCapacity - r.currentCapacity) / r.currentCapacity * 100 : 0;
+  return r;
+}
+
+function computeCapabilityTarget(data) {
+  if (data.ftes && data.competencies) {
+    const division = data._division;
+    let currentTotal = 0, targetTotal = 0;
+    COMPETENCIES.forEach(comp => {
+      const level = data.competencies[comp] || 0;
+      const current = data.ftes * level;
+      let multiplier = 1.0;
+      strategicCapabilities.forEach(cap => {
+        if (!cap.active) return;
+        const dt = cap.targets[division];
+        if (dt && dt[comp]) multiplier = Math.max(multiplier, dt[comp]);
+      });
+      currentTotal += current;
+      targetTotal += current * multiplier;
+    });
+    const n = COMPETENCIES.length;
+    return {
+      current: currentTotal / n, target: targetTotal / n,
+      growthPct: currentTotal > 0 ? (targetTotal - currentTotal) / currentTotal * 100 : 0
+    };
+  }
+  let ct = 0, tt = 0;
+  data.children.forEach(c => {
+    const r = computeCapabilityTarget(c);
+    ct += r.current; tt += r.target;
+  });
+  return { current: ct, target: tt, growthPct: ct > 0 ? (tt - ct) / ct * 100 : 0 };
+}
+
+function computeGap(data) {
+  const fin = computeFinancialProjection(data);
+  const cap = computeCapabilityTarget(data);
+  const gap = cap.target - fin.projectedCapacity;
+  const gapPct = fin.currentCapacity > 0 ? gap / fin.currentCapacity * 100 : 0;
+  return {
+    projected: fin.projectedCapacity, target: cap.target,
+    currentCapacity: fin.currentCapacity,
+    gap, gapPct,
+    severity: gapPct > 20 ? 'critical' : gapPct > 5 ? 'moderate' : gapPct > -5 ? 'balanced' : 'surplus'
+  };
+}
+
+/* ══════════════════════════════════════════════════
+   6. COLOR FUNCTIONS
+   ══════════════════════════════════════════════════ */
+function getCellColor(data) {
+  switch (state.currentView) {
+    case 'asis': {
+      const avg = computeAvgCompetency(data, state.selectedCompetency);
+      return d3.interpolateBlues(0.2 + (avg / 5) * 0.7);
+    }
+    case 'financial': {
+      const { changePct } = computeFinancialProjection(data);
+      const t = Math.max(0, Math.min(1, 0.5 + changePct / 80));
+      return d3.interpolateRdYlGn(t);
+    }
+    case 'capability': {
+      const { growthPct } = computeCapabilityTarget(data);
+      return d3.interpolateYlOrRd(0.1 + Math.min(0.85, growthPct / 35));
+    }
+    case 'gap': {
+      const { gapPct } = computeGap(data);
+      const t = Math.max(0, Math.min(1, 0.5 - gapPct / 100));
+      return d3.interpolateRdYlGn(t);
+    }
+  }
+  return '#ccc';
+}
+
+function getTextColor(bgColor) {
+  const c = d3.color(bgColor);
+  if (!c) return 'white';
+  const lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+  return lum > 160 ? '#1a1a2e' : 'white';
+}
+
+/* ══════════════════════════════════════════════════
+   7. NAVIGATION HELPERS
+   ══════════════════════════════════════════════════ */
+function getCurrentNode() {
+  let node = orgData;
+  for (const name of state.currentPath) {
+    const child = node.children && node.children.find(c => c.name === name);
+    if (!child) break;
+    node = child;
+  }
+  return node;
+}
+
+function fmt(n, decimals = 0) {
+  return Number(n).toLocaleString('en-US', {
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals
+  });
+}
+
+function pct(n) {
+  const sign = n >= 0 ? '+' : '';
+  return sign + n.toFixed(1) + '%';
+}
+
+/* ══════════════════════════════════════════════════
+   8. RENDERING — SUMMARY BAR
+   ══════════════════════════════════════════════════ */
+function renderSummary() {
+  const bar = document.getElementById('summary-bar');
+  const node = getCurrentNode();
+  const ftes = computeFTEs(node);
+  const avgComp = computeAvgCompetency(node);
+  const capacity = computeCapacity(node);
+
+  let cards = `
+    <div class="metric-card"><div class="label">Total FTEs</div><div class="value">${fmt(ftes)}</div></div>
+    <div class="metric-card"><div class="label">Avg Competency</div><div class="value">${avgComp.toFixed(1)}</div></div>
+    <div class="metric-card"><div class="label">Total Capacity</div><div class="value">${fmt(capacity)}</div></div>
+  `;
+
+  if (state.currentView === 'financial') {
+    const fin = computeFinancialProjection(node);
+    cards += `
+      <div class="metric-card"><div class="label">Projected FTEs</div><div class="value">${fmt(fin.projectedFTEs)}</div>
+        <div class="delta ${fin.changePct < 0 ? 'delta-neg' : 'delta-pos'}">${pct(((fin.projectedFTEs - fin.currentFTEs) / fin.currentFTEs) * 100)} FTEs</div></div>
+      <div class="metric-card"><div class="label">Projected Capacity</div><div class="value">${fmt(fin.projectedCapacity)}</div>
+        <div class="delta ${fin.changePct < 0 ? 'delta-neg' : 'delta-pos'}">${pct(fin.changePct)}</div></div>
+    `;
+  } else if (state.currentView === 'capability') {
+    const cap = computeCapabilityTarget(node);
+    cards += `
+      <div class="metric-card"><div class="label">Target Capacity</div><div class="value">${fmt(cap.target)}</div>
+        <div class="delta delta-pos">+${cap.growthPct.toFixed(1)}% needed</div></div>
+    `;
+  } else if (state.currentView === 'gap') {
+    const g = computeGap(node);
+    cards += `
+      <div class="metric-card"><div class="label">Financial Proj.</div><div class="value">${fmt(g.projected)}</div></div>
+      <div class="metric-card"><div class="label">Capability Target</div><div class="value">${fmt(g.target)}</div></div>
+      <div class="metric-card"><div class="label">Gap</div><div class="value">${fmt(g.gap)}</div>
+        <div class="delta ${g.gapPct > 0 ? 'delta-neg' : 'delta-pos'}">${pct(g.gapPct)} gap</div></div>
+    `;
+  }
+
+  bar.innerHTML = cards;
+}
+
+/* ══════════════════════════════════════════════════
+   9. RENDERING — BREADCRUMB
+   ══════════════════════════════════════════════════ */
+function renderBreadcrumb() {
+  const bc = document.getElementById('breadcrumb');
+  let html = '';
+
+  html += `<span class="bc-link" onclick="navigate(-1)">${orgData.name}</span>`;
+  state.currentPath.forEach((name, i) => {
+    html += `<span class="bc-sep">›</span>`;
+    if (i < state.currentPath.length - 1) {
+      html += `<span class="bc-link" onclick="navigate(${i})">${name}</span>`;
+    } else {
+      html += `<span class="bc-current">${name}</span>`;
+    }
+  });
+
+  bc.innerHTML = html;
+}
+
+function navigate(toIndex) {
+  if (toIndex < 0) state.currentPath = [];
+  else state.currentPath = state.currentPath.slice(0, toIndex + 1);
+  render();
+}
+
+/* ══════════════════════════════════════════════════
+   10. RENDERING — TREEMAP
+   ══════════════════════════════════════════════════ */
+function renderTreemap() {
+  const container = document.getElementById('treemap-container');
+  const width = container.clientWidth;
+  const height = container.clientHeight;
+
+  const node = getCurrentNode();
+  if (!node.children) {
+    container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#7f8fa6;font-size:14px;">Leaf unit — see details in sidebar</div>';
+    return;
+  }
+
+  const hierRoot = d3.hierarchy(node)
+    .sum(d => d.ftes ? d.ftes : 0)
+    .sort((a, b) => b.value - a.value);
+
+  d3.treemap()
+    .size([width, height])
+    .padding(3)
+    .round(true)(hierRoot);
+
+  container.innerHTML = '';
+  const children = hierRoot.children || [];
+
+  children.forEach(child => {
+    const cellData = child.data;
+    const bg = getCellColor(cellData);
+    const fg = getTextColor(bg);
+    const w = child.x1 - child.x0;
+    const h = child.y1 - child.y0;
+
+    const cell = document.createElement('div');
+    cell.className = 'treemap-cell';
+    cell.style.cssText = `left:${child.x0}px;top:${child.y0}px;width:${w}px;height:${h}px;background:${bg};`;
+
+    if (w > 50 && h > 24) {
+      const nameEl = document.createElement('div');
+      nameEl.className = 'cell-name';
+      nameEl.style.color = fg;
+      nameEl.textContent = cellData.name;
+      cell.appendChild(nameEl);
+    }
+
+    if (w > 70 && h > 44) {
+      const ftesEl = document.createElement('div');
+      ftesEl.className = 'cell-ftes';
+      ftesEl.style.color = fg;
+      ftesEl.textContent = fmt(computeFTEs(cellData)) + ' FTEs';
+      cell.appendChild(ftesEl);
+    }
+
+    if (w > 90 && h > 64) {
+      const metricEl = document.createElement('div');
+      metricEl.className = 'cell-metric';
+      metricEl.style.color = fg;
+      metricEl.textContent = getMetricLabel(cellData);
+      cell.appendChild(metricEl);
+    }
+
+    if (cellData.children) {
+      cell.addEventListener('click', () => {
+        state.currentPath.push(cellData.name);
+        render();
+      });
+    }
+
+    cell.addEventListener('mouseenter', e => showTooltip(e, cellData));
+    cell.addEventListener('mousemove', e => moveTooltip(e));
+    cell.addEventListener('mouseleave', hideTooltip);
+
+    container.appendChild(cell);
+  });
+}
+
+function getMetricLabel(data) {
+  switch (state.currentView) {
+    case 'asis': {
+      const avg = computeAvgCompetency(data, state.selectedCompetency);
+      const label = state.selectedCompetency ? COMP_SHORT[state.selectedCompetency] : 'Avg';
+      return label + ': ' + avg.toFixed(1);
+    }
+    case 'financial': {
+      const { changePct } = computeFinancialProjection(data);
+      return 'Cap: ' + pct(changePct);
+    }
+    case 'capability': {
+      const { growthPct } = computeCapabilityTarget(data);
+      return 'Need: +' + growthPct.toFixed(1) + '%';
+    }
+    case 'gap': {
+      const { gapPct, severity } = computeGap(data);
+      return severity.charAt(0).toUpperCase() + severity.slice(1) + ' (' + pct(gapPct) + ')';
+    }
+  }
+  return '';
+}
+
+/* ══════════════════════════════════════════════════
+   11. RENDERING — LEGEND
+   ══════════════════════════════════════════════════ */
+function renderLegend() {
+  const legend = document.getElementById('legend');
+  let lowLabel, highLabel, gradient;
+
+  switch (state.currentView) {
+    case 'asis':
+      lowLabel = 'Low Competency';
+      highLabel = 'High Competency';
+      gradient = 'linear-gradient(to right, ' +
+        d3.interpolateBlues(0.2) + ', ' + d3.interpolateBlues(0.9) + ')';
+      break;
+    case 'financial':
+      lowLabel = 'Large Reduction';
+      highLabel = 'Capacity Growth';
+      gradient = 'linear-gradient(to right, ' +
+        d3.interpolateRdYlGn(0) + ', ' + d3.interpolateRdYlGn(0.5) + ', ' + d3.interpolateRdYlGn(1) + ')';
+      break;
+    case 'capability':
+      lowLabel = 'Low Growth Needed';
+      highLabel = 'High Growth Needed';
+      gradient = 'linear-gradient(to right, ' +
+        d3.interpolateYlOrRd(0.1) + ', ' + d3.interpolateYlOrRd(0.95) + ')';
+      break;
+    case 'gap':
+      lowLabel = 'Critical Gap';
+      highLabel = 'Surplus';
+      gradient = 'linear-gradient(to right, ' +
+        d3.interpolateRdYlGn(0) + ', ' + d3.interpolateRdYlGn(0.5) + ', ' + d3.interpolateRdYlGn(1) + ')';
+      break;
+  }
+
+  legend.innerHTML = `
+    <span>${lowLabel}</span>
+    <div id="legend-gradient" style="background:${gradient}"></div>
+    <span>${highLabel}</span>
+    <span style="margin-left:auto;font-style:italic;">Size = FTE count</span>
+  `;
+}
+
+/* ══════════════════════════════════════════════════
+   12. RENDERING — SIDEBAR
+   ══════════════════════════════════════════════════ */
+function renderSidebar() {
+  const sidebar = document.getElementById('sidebar');
+  const node = getCurrentNode();
+  let html = '';
+
+  // Detail card — always shown
+  html += renderDetailCard(node);
+
+  // View-specific controls
+  switch (state.currentView) {
+    case 'asis': html += renderAsIsControls(node); break;
+    case 'financial': html += renderFinancialControls(); break;
+    case 'capability': html += renderCapabilityControls(); break;
+    case 'gap': html += renderGapSummary(node); break;
+  }
+
+  sidebar.innerHTML = html;
+
+  // Attach event listeners after DOM update
+  if (state.currentView === 'asis') attachCompetencyFilter();
+  if (state.currentView === 'financial') attachFinancialSliders();
+  if (state.currentView === 'capability') attachCapabilityToggles();
+}
+
+function renderDetailCard(node) {
+  const ftes = computeFTEs(node);
+  const avgComp = computeAvgCompetency(node);
+  const cap = computeCapacity(node);
+
+  let html = `<div class="sidebar-card"><h3>${node.name}</h3>`;
+  html += `<div class="stat-row"><span class="stat-label">FTEs</span><span class="stat-value">${fmt(ftes)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Avg Competency</span><span class="stat-value">${avgComp.toFixed(2)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Total Capacity</span><span class="stat-value">${fmt(cap)}</span></div>`;
+  html += `<div style="margin-top:12px;">`;
+
+  COMPETENCIES.forEach(comp => {
+    const level = computeAvgCompetency(node, comp);
+    const pctVal = (level / 5) * 100;
+    const color = COMP_COLORS[comp];
+    const isSelected = state.selectedCompetency === comp;
+    const opacity = state.selectedCompetency && !isSelected ? 0.4 : 1;
+    html += `
+      <div class="comp-row" style="opacity:${opacity}">
+        <span class="comp-label">${COMP_SHORT[comp]}</span>
+        <div class="comp-bar-bg"><div class="comp-bar-fill" style="width:${pctVal}%;background:${color}"></div></div>
+        <span class="comp-value">${level.toFixed(1)}</span>
+      </div>`;
+  });
+
+  html += `</div></div>`;
+  return html;
+}
+
+function renderAsIsControls(node) {
+  let html = `<div class="sidebar-card"><h3>Competency Filter</h3>`;
+  html += `<select id="comp-filter">`;
+  html += `<option value="">All Competencies</option>`;
+  COMPETENCIES.forEach(comp => {
+    const sel = state.selectedCompetency === comp ? ' selected' : '';
+    html += `<option value="${comp}"${sel}>${comp}</option>`;
+  });
+  html += `</select>`;
+  html += `<p class="info-text">Select a competency to see its distribution across organizational units. The treemap will recolor based on the selected competency level.</p>`;
+  html += `</div>`;
+
+  // Show capacity breakdown by competency
+  if (state.selectedCompetency) {
+    html += `<div class="sidebar-card"><h3>Capacity: ${state.selectedCompetency}</h3>`;
+    const divisions = orgData.children || [];
+    divisions.forEach(div => {
+      const cap = computeCapacity(div, state.selectedCompetency);
+      const level = computeAvgCompetency(div, state.selectedCompetency);
+      html += `<div class="stat-row"><span class="stat-label">${div.name}</span><span class="stat-value">${fmt(cap)} (${level.toFixed(1)})</span></div>`;
+    });
+    html += `</div>`;
+  }
+
+  return html;
+}
+
+function renderFinancialControls() {
+  let html = `<div class="sidebar-card"><h3>Scenario Parameters</h3>`;
+  html += `<p class="info-text" style="margin-top:-4px;margin-bottom:12px;">Adjust FTE reduction and competency impact per division.</p>`;
+
+  const divisions = ['Technology', 'Commercial', 'Operations', 'Corporate Functions'];
+  divisions.forEach(div => {
+    const params = state.financialParams[div];
+    html += `
+      <div class="control-group">
+        <div class="cg-label">${div}</div>
+        <div class="slider-row">
+          <label>FTE Cut</label>
+          <input type="range" min="0" max="50" step="1" value="${params.fteReduction}" data-div="${div}" data-param="fteReduction">
+          <span class="slider-val" id="sv-${div}-fte">${params.fteReduction}%</span>
+        </div>
+        <div class="slider-row">
+          <label>Comp. &Delta;</label>
+          <input type="range" min="-1" max="1" step="0.1" value="${params.competencyDelta}" data-div="${div}" data-param="competencyDelta">
+          <span class="slider-val" id="sv-${div}-comp">${params.competencyDelta > 0 ? '+' : ''}${params.competencyDelta.toFixed(1)}</span>
+        </div>
+      </div>`;
+  });
+
+  const fin = computeFinancialProjection(orgData);
+  html += `<div style="border-top:1px solid #e8ebf0;padding-top:10px;margin-top:4px;">`;
+  html += `<div class="stat-row"><span class="stat-label">Current FTEs</span><span class="stat-value">${fmt(fin.currentFTEs)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Projected FTEs</span><span class="stat-value">${fmt(fin.projectedFTEs)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Capacity Change</span><span class="stat-value ${fin.changePct < 0 ? 'delta-neg' : 'delta-pos'}">${pct(fin.changePct)}</span></div>`;
+  html += `</div></div>`;
+  return html;
+}
+
+function renderCapabilityControls() {
+  let html = `<div class="sidebar-card"><h3>Strategic Capabilities</h3>`;
+  html += `<p class="info-text" style="margin-top:-4px;margin-bottom:12px;">Toggle capabilities to see required capacity growth.</p>`;
+
+  strategicCapabilities.forEach(cap => {
+    html += `
+      <div class="cap-toggle ${cap.active ? 'active' : ''}">
+        <div class="cap-toggle-header">
+          <input type="checkbox" data-cap="${cap.id}" ${cap.active ? 'checked' : ''}>
+          <span class="cap-name">${cap.name}</span>
+        </div>
+        <div class="cap-desc">${cap.description}</div>
+        <div class="cap-focus">Focus: ${cap.focusAreas.join(', ')}</div>
+      </div>`;
+  });
+
+  const capResult = computeCapabilityTarget(orgData);
+  html += `<div style="border-top:1px solid #e8ebf0;padding-top:10px;margin-top:4px;">`;
+  html += `<div class="stat-row"><span class="stat-label">Current Capacity</span><span class="stat-value">${fmt(capResult.current)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Target Capacity</span><span class="stat-value">${fmt(capResult.target)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Growth Needed</span><span class="stat-value delta-pos">+${capResult.growthPct.toFixed(1)}%</span></div>`;
+  html += `</div></div>`;
+  return html;
+}
+
+function renderGapSummary(node) {
+  let html = `<div class="sidebar-card"><h3>Gap Analysis</h3>`;
+
+  const g = computeGap(node);
+  html += `<div class="stat-row"><span class="stat-label">Financial Projection</span><span class="stat-value">${fmt(g.projected)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Capability Target</span><span class="stat-value">${fmt(g.target)}</span></div>`;
+  html += `<div class="stat-row"><span class="stat-label">Gap</span><span class="stat-value ${g.gapPct > 0 ? 'delta-neg' : 'delta-pos'}">${fmt(g.gap)} (${pct(g.gapPct)})</span></div>`;
+  html += `</div>`;
+
+  // Division gaps
+  html += `<div class="sidebar-card"><h3>Division Gaps</h3>`;
+  const divisions = orgData.children || [];
+  const divGaps = divisions.map(div => ({ name: div.name, ...computeGap(div) }))
+    .sort((a, b) => b.gapPct - a.gapPct);
+
+  divGaps.forEach(dg => {
+    const dotColor = dg.severity === 'critical' ? '#e74c3c' :
+      dg.severity === 'moderate' ? '#f39c12' :
+      dg.severity === 'balanced' ? '#f1c40f' : '#27ae60';
+    const valColor = dg.gapPct > 0 ? '#e74c3c' : '#27ae60';
+    html += `
+      <div class="gap-item">
+        <div class="gap-dot" style="background:${dotColor}"></div>
+        <span class="gap-name">${dg.name}</span>
+        <span class="gap-val" style="color:${valColor}">${pct(dg.gapPct)}</span>
+      </div>`;
+  });
+
+  html += `<p class="info-text" style="margin-top:10px;">Red = capacity gap (need exceeds projection).<br>Green = surplus (projection exceeds need).</p>`;
+  html += `</div>`;
+
+  // Key insight
+  const worst = divGaps[0];
+  if (worst && worst.gapPct > 0) {
+    html += `<div class="sidebar-card"><h3>Key Insight</h3>`;
+    html += `<p class="info-text" style="font-size:13px;color:#1a1a2e;">The largest capacity gap is in <strong>${worst.name}</strong> (${pct(worst.gapPct)}), driven by strategic capability needs versus planned FTE reductions. Consider targeted upskilling or revised hiring in this area.</p>`;
+    html += `</div>`;
+  }
+
+  return html;
+}
+
+/* ══════════════════════════════════════════════════
+   13. EVENT ATTACHMENT
+   ══════════════════════════════════════════════════ */
+function attachCompetencyFilter() {
+  const sel = document.getElementById('comp-filter');
+  if (!sel) return;
+  sel.addEventListener('change', () => {
+    state.selectedCompetency = sel.value || null;
+    render();
+  });
+}
+
+function attachFinancialSliders() {
+  document.querySelectorAll('#sidebar input[type=range]').forEach(input => {
+    input.addEventListener('input', () => {
+      const div = input.dataset.div;
+      const param = input.dataset.param;
+      const val = parseFloat(input.value);
+      state.financialParams[div][param] = val;
+
+      if (param === 'fteReduction') {
+        document.getElementById(`sv-${div}-fte`).textContent = val + '%';
+      } else {
+        document.getElementById(`sv-${div}-comp`).textContent = (val > 0 ? '+' : '') + val.toFixed(1);
+      }
+
+      renderTreemap();
+      renderSummary();
+      renderLegend();
+
+      // Update the summary stats at the bottom of the controls card
+      const fin = computeFinancialProjection(orgData);
+      const statsContainer = input.closest('.sidebar-card').querySelector('[style*="border-top"]');
+      if (statsContainer) {
+        statsContainer.innerHTML = `
+          <div class="stat-row"><span class="stat-label">Current FTEs</span><span class="stat-value">${fmt(fin.currentFTEs)}</span></div>
+          <div class="stat-row"><span class="stat-label">Projected FTEs</span><span class="stat-value">${fmt(fin.projectedFTEs)}</span></div>
+          <div class="stat-row"><span class="stat-label">Capacity Change</span><span class="stat-value ${fin.changePct < 0 ? 'delta-neg' : 'delta-pos'}">${pct(fin.changePct)}</span></div>
+        `;
+      }
+    });
+  });
+}
+
+function attachCapabilityToggles() {
+  document.querySelectorAll('#sidebar input[type=checkbox]').forEach(cb => {
+    cb.addEventListener('change', () => {
+      const capId = cb.dataset.cap;
+      const cap = strategicCapabilities.find(c => c.id === capId);
+      if (cap) cap.active = cb.checked;
+      render();
+    });
+  });
+}
+
+/* ══════════════════════════════════════════════════
+   14. TOOLTIP
+   ══════════════════════════════════════════════════ */
+function showTooltip(e, data) {
+  const tt = document.getElementById('tooltip');
+  const ftes = computeFTEs(data);
+  const avgComp = computeAvgCompetency(data);
+
+  let html = `<div class="tt-title">${data.name}</div>`;
+  html += `<div class="tt-row"><span class="tt-label">FTEs</span><span class="tt-value">${fmt(ftes)}</span></div>`;
+  html += `<div class="tt-row"><span class="tt-label">Avg Competency</span><span class="tt-value">${avgComp.toFixed(2)}</span></div>`;
+  html += `<div class="tt-row"><span class="tt-label">Capacity</span><span class="tt-value">${fmt(computeCapacity(data))}</span></div>`;
+
+  if (state.currentView === 'financial') {
+    const fin = computeFinancialProjection(data);
+    html += `<div class="tt-divider"></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Proj. FTEs</span><span class="tt-value">${fmt(fin.projectedFTEs)}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Proj. Capacity</span><span class="tt-value">${fmt(fin.projectedCapacity)}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Change</span><span class="tt-value" style="color:${fin.changePct < 0 ? '#ff6b6b' : '#51cf66'}">${pct(fin.changePct)}</span></div>`;
+  } else if (state.currentView === 'capability') {
+    const cap = computeCapabilityTarget(data);
+    html += `<div class="tt-divider"></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Target Capacity</span><span class="tt-value">${fmt(cap.target)}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Growth Needed</span><span class="tt-value" style="color:#ffd43b">+${cap.growthPct.toFixed(1)}%</span></div>`;
+  } else if (state.currentView === 'gap') {
+    const g = computeGap(data);
+    html += `<div class="tt-divider"></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Financial Proj.</span><span class="tt-value">${fmt(g.projected)}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Capability Target</span><span class="tt-value">${fmt(g.target)}</span></div>`;
+    html += `<div class="tt-row"><span class="tt-label">Gap</span><span class="tt-value" style="color:${g.gapPct > 0 ? '#ff6b6b' : '#51cf66'}">${fmt(g.gap)} (${pct(g.gapPct)})</span></div>`;
+  }
+
+  if (data.children) {
+    html += `<div class="tt-divider"></div>`;
+    html += `<div style="color:#a0aec0;font-size:11px;">Click to drill down</div>`;
+  }
+
+  tt.innerHTML = html;
+  tt.style.display = 'block';
+  moveTooltip(e);
+}
+
+function moveTooltip(e) {
+  const tt = document.getElementById('tooltip');
+  const x = e.clientX + 16;
+  const y = e.clientY + 16;
+  const maxX = window.innerWidth - 300;
+  const maxY = window.innerHeight - 200;
+  tt.style.left = Math.min(x, maxX) + 'px';
+  tt.style.top = Math.min(y, maxY) + 'px';
+}
+
+function hideTooltip() {
+  document.getElementById('tooltip').style.display = 'none';
+}
+
+/* ══════════════════════════════════════════════════
+   15. TAB SWITCHING
+   ══════════════════════════════════════════════════ */
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    state.currentView = tab.dataset.view;
+    if (state.currentView !== 'asis') state.selectedCompetency = null;
+    render();
+  });
+});
+
+/* ══════════════════════════════════════════════════
+   16. MAIN RENDER
+   ══════════════════════════════════════════════════ */
+function render() {
+  renderSummary();
+  renderBreadcrumb();
+  renderTreemap();
+  renderLegend();
+  renderSidebar();
+}
+
+/* ══════════════════════════════════════════════════
+   17. INITIALIZATION
+   ══════════════════════════════════════════════════ */
+window.addEventListener('resize', () => {
+  renderTreemap();
+});
+
+render();
+</script>
+</body>
+</html>
